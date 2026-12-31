@@ -9,8 +9,8 @@ namespace et = alpha::editor_tabs;
 
 struct Favorite {
     int id = 0;
-    std::string data; // saved object properties, empty = plain block
-    int base = -1;    // preview colors as 0xRRGGBB, -1 = none
+    std::string data;
+    int base = -1;
     int detail = -1;
 };
 
@@ -35,7 +35,6 @@ static std::vector<Category> loadCategories() {
         result.push_back(category);
     }
     if (result.empty()) {
-        // first run: keep favorites from the old version
         Category main{ "Main", {} };
         for (int id : Mod::get()->getSavedValue<std::vector<int>>("favorites")) {
             main.items.push_back({ id, "" });
@@ -60,14 +59,12 @@ static void saveCategories(std::vector<Category> const& categories) {
     Mod::get()->setSavedValue("categories", array);
 }
 
-// removes position (and groups unless wanted) from an object save string
 static std::string cleanSaveString(std::string save, bool keepGroups) {
     if (!save.empty() && save.back() == ';') save.pop_back();
     auto parts = string::split(save, ",");
     std::string result;
     for (size_t i = 0; i + 1 < parts.size(); i += 2) {
         auto const& key = parts[i];
-        // position, editor layers and linked group are never saved
         if (key == "2" || key == "3" || key == "20" || key == "61" || key == "108") continue;
         if (!keepGroups && (key == "33" || key == "57")) continue;
         if (!result.empty()) result += ",";
@@ -190,11 +187,11 @@ class $modify(FavoritesEditorUI, EditorUI) {
     struct Fields {
         Ref<et::EditorTab> m_tab;
         CCMenu* m_bar = nullptr;
-        std::vector<Ref<CreateMenuItem>> m_buttons; // same order as the current category
+        std::vector<Ref<CreateMenuItem>> m_buttons;
         std::vector<Favorite> m_shown;
         CCNode* m_tooltip = nullptr;
         int m_hovered = -1;
-        int m_activeIndex = -1; // which favorite was clicked
+        int m_activeIndex = -1;
         int m_current = 0;
         int m_activeID = 0;
         std::string m_activeData;
@@ -245,8 +242,6 @@ class $modify(FavoritesEditorUI, EditorUI) {
         auto const& buttons = m_fields->m_buttons;
         for (size_t i = 0; i < buttons.size() && i < m_fields->m_shown.size(); i++) {
             auto const& favorite = m_fields->m_shown[i];
-            // reapplied every frame: the game darkens every button with the
-            // selected ID, but only the clicked favorite should look selected
             bool selected = static_cast<int>(i) == m_fields->m_activeIndex
                 && favorite.id == m_selectedObjectIndex;
             GLubyte shade = selected ? 127 : 255;
@@ -291,7 +286,6 @@ class $modify(FavoritesEditorUI, EditorUI) {
         m_fields->m_tooltip = box;
     }
 
-    // color of one part of a placed object: its channel plus its HSV
     int objectColor(GameObject* object, GJSpriteColor* sprite) {
         if (!sprite) return 0xffffff;
         int channel = sprite->m_colorID ? sprite->m_colorID : sprite->m_defaultColorID;
@@ -365,7 +359,6 @@ class $modify(FavoritesEditorUI, EditorUI) {
             auto texture = i == current ? "GJ_button_02.png" : "GJ_button_04.png";
             auto button = this->createBarButton(categories[i].name, texture, [this, i](auto) {
                 m_fields->m_current = i;
-                // rebuild next frame, because it deletes the button being clicked
                 queueInMainThread([self = Ref(this)] { self->rebuildFavorites(); });
             });
             button->setTag(i);
@@ -425,7 +418,6 @@ class $modify(FavoritesEditorUI, EditorUI) {
         if (scene->getChildByType<EditorPauseLayer>(0)) return false;
         if (scene->getChildByType<FLAlertLayer>(0)) return false;
 
-        // right click a category: delete it
         for (auto button : m_fields->m_bar->getChildrenExt<CCNode>()) {
             if (button->getTag() < 0 || !isUnderMouse(button)) continue;
             this->confirmDelete(button->getTag());
@@ -435,7 +427,6 @@ class $modify(FavoritesEditorUI, EditorUI) {
         auto categories = loadCategories();
         auto& items = categories[m_fields->m_current].items;
 
-        // right click a favorite: remove it
         for (size_t i = 0; i < m_fields->m_buttons.size() && i < items.size(); i++) {
             if (!isUnderMouse(m_fields->m_buttons[i])) continue;
             items.erase(items.begin() + i);
@@ -444,14 +435,12 @@ class $modify(FavoritesEditorUI, EditorUI) {
             return true;
         }
 
-        // right click a block in the object bar
         for (auto button : CCArrayExt<CreateMenuItem*>(m_createButtonArray)) {
             if (!isUnderMouse(button)) continue;
 
             int id = button->m_objectID;
-            if (id <= 0) return false; // custom objects are not supported
+            if (id <= 0) return false;
 
-            // if one object of the same type is selected, save its properties
             GameObject* object = nullptr;
             auto selected = this->getSelectedObjects();
             if (selected && selected->count() == 1) {
@@ -462,7 +451,6 @@ class $modify(FavoritesEditorUI, EditorUI) {
             return true;
         }
 
-        // right click an object in the level
         auto mouse = getMousePos();
         if (mouse.y <= m_toolbarHeight) return false;
         auto object = m_editorLayer->objectAtPosition(
@@ -487,7 +475,6 @@ class $modify(FavoritesEditorUI, EditorUI) {
             auto const& favorite = m_fields->m_shown[clicked];
             m_fields->m_activeID = favorite.id;
             m_fields->m_activeData = favorite.data;
-            // switching between two favorites of the same block must not deselect it
             if (clicked != previous && m_selectedObjectIndex == favorite.id) {
                 m_selectedObjectIndex = 0;
             }
@@ -500,7 +487,6 @@ class $modify(FavoritesEditorUI, EditorUI) {
             return EditorUI::createObject(objectID, position);
         }
 
-        // paste the saved object, then move it to where the player clicked
         auto save = fmt::format(
             "{},2,{},3,{};", m_fields->m_activeData, position.x, position.y
         );
