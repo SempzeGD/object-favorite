@@ -194,6 +194,7 @@ class $modify(FavoritesEditorUI, EditorUI) {
         std::vector<Favorite> m_shown;
         CCNode* m_tooltip = nullptr;
         int m_hovered = -1;
+        int m_activeIndex = -1; // which favorite was clicked
         int m_current = 0;
         int m_activeID = 0;
         std::string m_activeData;
@@ -244,12 +245,21 @@ class $modify(FavoritesEditorUI, EditorUI) {
         auto const& buttons = m_fields->m_buttons;
         for (size_t i = 0; i < buttons.size() && i < m_fields->m_shown.size(); i++) {
             auto const& favorite = m_fields->m_shown[i];
-            // reapplied every frame, because the game resets button colors
+            // reapplied every frame: the game darkens every button with the
+            // selected ID, but only the clicked favorite should look selected
+            bool selected = static_cast<int>(i) == m_fields->m_activeIndex
+                && favorite.id == m_selectedObjectIndex;
+            GLubyte shade = selected ? 127 : 255;
+            if (auto image = typeinfo_cast<ButtonSprite*>(buttons[i]->getNormalImage())) {
+                image->setColor({ shade, shade, shade });
+            }
             if (favorite.base >= 0) {
                 if (auto preview = findPreview(buttons[i])) {
-                    float factor = favorite.id == m_selectedObjectIndex ? .5f : 1.f;
-                    preview->updateMainColor(unpack(favorite.base, factor));
-                    preview->updateSecondaryColor(unpack(favorite.detail, factor));
+                    float factor = selected ? .5f : 1.f;
+                    preview->setColor(unpack(favorite.base, factor));
+                    if (preview->m_colorSprite) {
+                        preview->m_colorSprite->setColor(unpack(favorite.detail, factor));
+                    }
                 }
             }
             if (visible && isUnderMouse(buttons[i])) hovered = i;
@@ -285,7 +295,10 @@ class $modify(FavoritesEditorUI, EditorUI) {
     int objectColor(GameObject* object, GJSpriteColor* sprite) {
         if (!sprite) return 0xffffff;
         int channel = sprite->m_colorID ? sprite->m_colorID : sprite->m_defaultColorID;
-        auto color = m_editorLayer->m_effectManager->activeColorForIndex(channel);
+        ccColor3B color;
+        if (channel == 1010) color = { 0, 0, 0 };
+        else if (channel == 1011) color = { 255, 255, 255 };
+        else color = m_editorLayer->m_effectManager->activeColorForIndex(channel);
         if (sprite->m_usesHSV) color = GameToolbox::transformColor(color, sprite->m_hsv);
         return (color.r << 16) | (color.g << 8) | color.b;
     }
@@ -336,6 +349,7 @@ class $modify(FavoritesEditorUI, EditorUI) {
         }
         m_fields->m_buttons.clear();
         m_fields->m_activeData.clear();
+        m_fields->m_activeIndex = -1;
         m_fields->m_shown = categories[current].items;
         this->showTooltip(-1);
 
@@ -460,15 +474,22 @@ class $modify(FavoritesEditorUI, EditorUI) {
     }
 
     void onCreateButton(CCObject* sender) {
-        m_fields->m_activeData.clear();
+        int previous = m_fields->m_activeIndex;
+        int clicked = -1;
         auto const& buttons = m_fields->m_buttons;
-        auto categories = loadCategories();
-        for (size_t i = 0; i < buttons.size(); i++) {
-            if (buttons[i].data() != sender) continue;
-            auto const& items = categories[m_fields->m_current].items;
-            if (i < items.size()) {
-                m_fields->m_activeID = items[i].id;
-                m_fields->m_activeData = items[i].data;
+        for (size_t i = 0; i < buttons.size() && i < m_fields->m_shown.size(); i++) {
+            if (buttons[i].data() == sender) clicked = i;
+        }
+
+        m_fields->m_activeIndex = clicked;
+        m_fields->m_activeData.clear();
+        if (clicked >= 0) {
+            auto const& favorite = m_fields->m_shown[clicked];
+            m_fields->m_activeID = favorite.id;
+            m_fields->m_activeData = favorite.data;
+            // switching between two favorites of the same block must not deselect it
+            if (clicked != previous && m_selectedObjectIndex == favorite.id) {
+                m_selectedObjectIndex = 0;
             }
         }
         EditorUI::onCreateButton(sender);
