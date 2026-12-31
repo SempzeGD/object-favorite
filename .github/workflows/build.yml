@@ -2,14 +2,23 @@ name: Build mod
 on: [push, workflow_dispatch]
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build
-        id: build
-        uses: geode-sdk/build-geode-mod@main
+      - uses: geode-sdk/build-geode-mod@main
         with:
-          target: Win64
+          combine: true
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Combine
+        id: build
+        uses: geode-sdk/build-geode-mod/combine@main
       - uses: actions/upload-artifact@v4
         with:
           name: geode-mod
