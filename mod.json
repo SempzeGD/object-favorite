@@ -1,0 +1,13 @@
+{
+	"geode": "6.2.0",
+	"gd": { "win": "2.2091" },
+	"id": "omamodi.block-favorites",
+	"name": "Block Favorites",
+	"version": "v1.0.0",
+	"developer": "omamodi",
+	"description": "Right click a block in the editor to favorite it.",
+	"dependencies": {
+		"geode.node-ids": ">=v1.23.3",
+		"alphalaneous.editortab_api": ">=v3.0.4"
+	}
+}
