@@ -5,7 +5,7 @@
 	"name": "Object Favorite",
 	"version": "v1.0.0",
 	"developer": "jollyblabi",
-	"description": "Right click a block in the editor to favorite it.",
+	"description": "Favorite blocks into your own categories, with colors, HSV and groups saved.",
 	"dependencies": {
 		"geode.node-ids": ">=v1.23.3",
 		"alphalaneous.editortab_api": ">=v3.0.4"
