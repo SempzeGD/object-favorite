@@ -1,6 +1,6 @@
 {
 	"geode": "6.2.0",
-	"gd": { "win": "2.2091" },
+	"gd": { "win": "2.2091", "mac": "2.2091" },
 	"id": "jollyblabi.object-favorite",
 	"name": "Object Favorite",
 	"version": "v1.0.0",
