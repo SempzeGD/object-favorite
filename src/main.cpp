@@ -10,6 +10,8 @@ namespace et = alpha::editor_tabs;
 struct Favorite {
     int id = 0;
     std::string data; // saved object properties, empty = plain block
+    int base = -1;    // preview colors as 0xRRGGBB, -1 = none
+    int detail = -1;
 };
 
 struct Category {
@@ -25,7 +27,9 @@ static std::vector<Category> loadCategories() {
         for (auto const& item : entry["items"]) {
             category.items.push_back({
                 static_cast<int>(item["id"].asInt().unwrapOr(0)),
-                item["data"].asString().unwrapOr("")
+                item["data"].asString().unwrapOr(""),
+                static_cast<int>(item["base"].asInt().unwrapOr(-1)),
+                static_cast<int>(item["detail"].asInt().unwrapOr(-1))
             });
         }
         result.push_back(category);
@@ -46,7 +50,10 @@ static void saveCategories(std::vector<Category> const& categories) {
     for (auto const& category : categories) {
         auto items = matjson::Value::array();
         for (auto const& item : category.items) {
-            items.push(matjson::makeObject({ { "id", item.id }, { "data", item.data } }));
+            items.push(matjson::makeObject({
+                { "id", item.id }, { "data", item.data },
+                { "base", item.base }, { "detail", item.detail }
+            }));
         }
         array.push(matjson::makeObject({ { "name", category.name }, { "items", items } }));
     }
@@ -60,12 +67,78 @@ static std::string cleanSaveString(std::string save, bool keepGroups) {
     std::string result;
     for (size_t i = 0; i + 1 < parts.size(); i += 2) {
         auto const& key = parts[i];
-        if (key == "2" || key == "3") continue;
+        // position, editor layers and linked group are never saved
+        if (key == "2" || key == "3" || key == "20" || key == "61" || key == "108") continue;
         if (!keepGroups && (key == "33" || key == "57")) continue;
         if (!result.empty()) result += ",";
         result += key + "," + parts[i + 1];
     }
     return result;
+}
+
+static ccColor3B unpack(int color, float factor) {
+    return {
+        static_cast<GLubyte>(((color >> 16) & 255) * factor),
+        static_cast<GLubyte>(((color >> 8) & 255) * factor),
+        static_cast<GLubyte>((color & 255) * factor)
+    };
+}
+
+static GameObject* findPreview(CCNode* node) {
+    for (auto child : node->getChildrenExt<CCNode>()) {
+        if (auto object = typeinfo_cast<GameObject*>(child)) return object;
+        if (auto object = findPreview(child)) return object;
+    }
+    return nullptr;
+}
+
+static std::string channelName(int id) {
+    switch (id) {
+        case 1000: return "BG";
+        case 1001: return "G1";
+        case 1002: return "Line";
+        case 1003: return "3DL";
+        case 1004: return "Obj";
+        case 1005: return "P1";
+        case 1006: return "P2";
+        case 1007: return "LBG";
+        case 1009: return "G2";
+        case 1010: return "Black";
+        case 1011: return "White";
+        case 1012: return "Lighter";
+        default: return std::to_string(id);
+    }
+}
+
+static std::string describeHSV(std::string const& value) {
+    auto parts = string::split(value, "a");
+    if (parts.size() < 3) return "-";
+    return fmt::format("H {}  S {}  V {}", parts[0], parts[1], parts[2]);
+}
+
+static std::string describe(Favorite const& favorite) {
+    if (favorite.data.empty()) return fmt::format("ID {}\nNo saved properties", favorite.id);
+
+    std::map<std::string, std::string> values;
+    auto parts = string::split(favorite.data, ",");
+    for (size_t i = 0; i + 1 < parts.size(); i += 2) values[parts[i]] = parts[i + 1];
+
+    auto channel = [&](char const* key) -> std::string {
+        if (!values.contains(key)) return "Default";
+        return channelName(utils::numFromString<int>(values[key]).unwrapOr(0));
+    };
+    auto hsv = [&](char const* flag, char const* key) -> std::string {
+        if (values[flag] != "1") return "-";
+        return describeHSV(values[key]);
+    };
+    std::string groups = values["57"].empty() ? "-" : values["57"];
+    std::replace(groups.begin(), groups.end(), '.', ' ');
+
+    return fmt::format(
+        "ID {}\nColor: {}\nDetail: {}\nColor HSV: {}\nDetail HSV: {}\nGroups: {}",
+        favorite.id, channel("21"), channel("22"),
+        hsv("41", "43"), hsv("42", "44"), groups
+    );
 }
 
 static bool isUnderMouse(CCNode* node) {
@@ -118,6 +191,9 @@ class $modify(FavoritesEditorUI, EditorUI) {
         Ref<et::EditorTab> m_tab;
         CCMenu* m_bar = nullptr;
         std::vector<Ref<CreateMenuItem>> m_buttons; // same order as the current category
+        std::vector<Favorite> m_shown;
+        CCNode* m_tooltip = nullptr;
+        int m_hovered = -1;
         int m_current = 0;
         int m_activeID = 0;
         std::string m_activeData;
@@ -161,9 +237,84 @@ class $modify(FavoritesEditorUI, EditorUI) {
     }
 
     void updateBar(float) {
-        m_fields->m_bar->setVisible(
-            m_selectedMode == 2 && nodeIsVisible(m_fields->m_tab)
-        );
+        bool visible = m_selectedMode == 2 && nodeIsVisible(m_fields->m_tab);
+        m_fields->m_bar->setVisible(visible);
+
+        int hovered = -1;
+        auto const& buttons = m_fields->m_buttons;
+        for (size_t i = 0; i < buttons.size() && i < m_fields->m_shown.size(); i++) {
+            auto const& favorite = m_fields->m_shown[i];
+            // reapplied every frame, because the game resets button colors
+            if (favorite.base >= 0) {
+                if (auto preview = findPreview(buttons[i])) {
+                    float factor = favorite.id == m_selectedObjectIndex ? .5f : 1.f;
+                    preview->updateMainColor(unpack(favorite.base, factor));
+                    preview->updateSecondaryColor(unpack(favorite.detail, factor));
+                }
+            }
+            if (visible && isUnderMouse(buttons[i])) hovered = i;
+        }
+
+        if (hovered != m_fields->m_hovered) this->showTooltip(hovered);
+    }
+
+    void showTooltip(int index) {
+        m_fields->m_hovered = index;
+        if (m_fields->m_tooltip) {
+            m_fields->m_tooltip->removeFromParent();
+            m_fields->m_tooltip = nullptr;
+        }
+        if (index < 0) return;
+
+        auto label = CCLabelBMFont::create(describe(m_fields->m_shown[index]).c_str(), "chatFont.fnt");
+        label->setScale(.6f);
+        auto size = label->getScaledContentSize() + CCSize{ 12.f, 10.f };
+
+        auto box = CCLayerColor::create({ 0, 0, 0, 200 }, size.width, size.height);
+        label->setPosition(size / 2.f);
+        box->addChild(label);
+
+        auto win = CCDirector::get()->getWinSize();
+        float x = std::clamp(getMousePos().x - size.width / 2.f, 2.f, win.width - size.width - 2.f);
+        box->setPosition({ x, 118.f });
+        this->addChild(box, 100);
+        m_fields->m_tooltip = box;
+    }
+
+    // color of one part of a placed object: its channel plus its HSV
+    int objectColor(GameObject* object, GJSpriteColor* sprite) {
+        if (!sprite) return 0xffffff;
+        int channel = sprite->m_colorID ? sprite->m_colorID : sprite->m_defaultColorID;
+        auto color = m_editorLayer->m_effectManager->activeColorForIndex(channel);
+        if (sprite->m_usesHSV) color = GameToolbox::transformColor(color, sprite->m_hsv);
+        return (color.r << 16) | (color.g << 8) | color.b;
+    }
+
+    void addFavorite(int id, GameObject* object) {
+        Favorite favorite{ id };
+        if (object) {
+            bool keepGroups = CCKeyboardDispatcher::get()->getShiftKeyPressed();
+            favorite.data = cleanSaveString(object->getSaveString(m_editorLayer), keepGroups);
+            favorite.base = this->objectColor(object, object->m_baseColor);
+            favorite.detail = object->m_detailColor
+                ? this->objectColor(object, object->m_detailColor)
+                : favorite.base;
+        }
+
+        auto categories = loadCategories();
+        auto& items = categories[m_fields->m_current].items;
+        bool exists = std::any_of(items.begin(), items.end(), [&](Favorite const& other) {
+            return other.id == favorite.id && other.data == favorite.data;
+        });
+        if (exists) return;
+
+        items.push_back(favorite);
+        saveCategories(categories);
+        this->rebuildFavorites();
+        Notification::create(
+            object ? "Added with properties" : "Added to favorites",
+            NotificationIcon::Success
+        )->show();
     }
 
     CCMenuItemSpriteExtra* createBarButton(
@@ -185,6 +336,8 @@ class $modify(FavoritesEditorUI, EditorUI) {
         }
         m_fields->m_buttons.clear();
         m_fields->m_activeData.clear();
+        m_fields->m_shown = categories[current].items;
+        this->showTooltip(-1);
 
         for (auto const& favorite : categories[current].items) {
             auto button = this->createFavoriteButton(favorite.id);
@@ -277,7 +430,7 @@ class $modify(FavoritesEditorUI, EditorUI) {
             return true;
         }
 
-        // right click a block elsewhere: add to the current category
+        // right click a block in the object bar
         for (auto button : CCArrayExt<CreateMenuItem*>(m_createButtonArray)) {
             if (!isUnderMouse(button)) continue;
 
@@ -285,32 +438,25 @@ class $modify(FavoritesEditorUI, EditorUI) {
             if (id <= 0) return false; // custom objects are not supported
 
             // if one object of the same type is selected, save its properties
-            Favorite favorite{ id, "" };
+            GameObject* object = nullptr;
             auto selected = this->getSelectedObjects();
             if (selected && selected->count() == 1) {
-                auto object = static_cast<GameObject*>(selected->objectAtIndex(0));
-                if (object->m_objectID == id) {
-                    bool keepGroups = CCKeyboardDispatcher::get()->getShiftKeyPressed();
-                    favorite.data = cleanSaveString(object->getSaveString(m_editorLayer), keepGroups);
-                }
+                auto first = static_cast<GameObject*>(selected->objectAtIndex(0));
+                if (first->m_objectID == id) object = first;
             }
-
-            bool exists = std::any_of(items.begin(), items.end(), [&](Favorite const& other) {
-                return other.id == favorite.id && other.data == favorite.data;
-            });
-            if (!exists) {
-                items.push_back(favorite);
-                saveCategories(categories);
-                this->rebuildFavorites();
-                Notification::create(
-                    favorite.data.empty() ? "Added to favorites" : "Added with properties",
-                    NotificationIcon::Success
-                )->show();
-            }
+            this->addFavorite(id, object);
             return true;
         }
 
-        return false;
+        // right click an object in the level
+        auto mouse = getMousePos();
+        if (mouse.y <= m_toolbarHeight) return false;
+        auto object = m_editorLayer->objectAtPosition(
+            m_editorLayer->m_objectLayer->convertToNodeSpace(mouse)
+        );
+        if (!object || object->m_objectID <= 0) return false;
+        this->addFavorite(object->m_objectID, object);
+        return true;
     }
 
     void onCreateButton(CCObject* sender) {
